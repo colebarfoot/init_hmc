@@ -1,0 +1,5 @@
+gcc 
+-std=c99
+%h -x c-header
+-Wall
+-Wextra

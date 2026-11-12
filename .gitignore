@@ -1,0 +1,10 @@
+build/
+data/
+figs/
+
+*.dat
+*.png
+*.o
+
+.DS_store
+qm_hmc
