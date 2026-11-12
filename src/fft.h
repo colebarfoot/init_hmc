@@ -3,6 +3,10 @@
 
 #include "types.h"
 
+// ----- typedef -----
+typedef enum { FFT_FORWARD, FFT_INV } FFTDir;
+
+// ----- fft -----
 void phase_init(int n);
 void fft_ct(cmplx *a, int n, FFTDir dir);
 int test_ft(int n);

@@ -2,9 +2,8 @@ build/
 data/
 figs/
 
-*.dat
-*.png
 *.o
+*.d
 
 .DS_store
 qm_hmc

@@ -1,28 +1,34 @@
-CC = gcc-16
-WARN = -Wall -Wextra -Wshadow -Wpedantic -Wformat=2 -Wstrict-prototypes \
-	   -Wconversion -Wno-sign-conversion -fsanitize=address
-CFLAGS = -std=c99 -O2 $(WARN) -fcx-limited-range 
+CC       = gcc-16
+WARN     = -Wall -Wextra -Wshadow -Wpedantic -Wformat=2 -Wstrict-prototypes \
+           -Wconversion -Wno-sign-conversion
+CPPFLAGS = -Isrc -MMD -MP
+CFLAGS   = -std=c99 -O2 $(WARN) -fcx-limited-range
+LDLIBS   = -lm
 
-PROGS = hmc mat_hmc qm_hmc
-QM_OBJS = qm_hmc.o dynamics.o analysis.o fft.o rng.o
+BUILD = build
+PROG  = qm_hmc
+SRCS  = $(PROG).c $(wildcard src/*.c)
+OBJS  = $(addprefix $(BUILD)/, $(notdir $(SRCS:.c=.o)))
 
-all: $(PROGS)
+vpath %.c src
 
-hmc: hmc.o
-	$(CC) $(CFLAGS) $^ -o $@ 
+all: $(PROG)
 
-mat_hmc: mat_hmc.o matrix.o
-	$(CC) $(CFLAGS) $^ -o $@ 
+$(PROG): $(OBJS)
+	$(CC) $(CFLAGS) $^ -o $@ $(LDLIBS)
 
-qm_hmc: $(QM_OBJS)
-	$(CC) $(CFLAGS) $^ -o $@ 
+$(BUILD)/%.o: %.c | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
-%.o: %.c
-	$(CC) $(CFLAGS) -c $< -o $@
+$(BUILD):
+	mkdir -p $@
+
+debug: CFLAGS += -O0 -g -fsanitize=address
+debug: clean $(PROG)
 
 clean:
-	rm -f *.o $(PROGS)
+	rm -rf $(BUILD) $(PROG)
 
--include $(wildcard *.d)
+-include $(OBJS:.o=.d)
 
-.PHONY: all clean
+.PHONY: all clean debug

@@ -149,7 +149,7 @@ int test_ft(int n)
     double sx, sk;
     sx = sk = 0.0;
     for (int i = 0; i < n; i++)
-        sx += x[i] * x[i];
+        sx += creal(x[i] * conj(x[i]));
     fft_ct(x, n, FFT_FORWARD);
     for (int k = 0; k < n; k++)
         sk += creal(x[k] * conj(x[k]));
