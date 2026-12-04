@@ -2,10 +2,10 @@
 #define DYNAMICS_H
 
 #include "types.h"
+#include "matrix.h"
+#include "models.h"
 
 // ----- typedef -----
-
-typedef enum { PLAIN_HMC, FA_HMC } Integrator;
 
 typedef struct {
     int n;
@@ -16,32 +16,33 @@ typedef struct {
     double xmin;
 } Params;
 
+
 // histogram data
 typedef struct {
     long nhist;
     double max;
     double min;
     double w;
-    double *hist;
+    cmplx *hist;
 } Hist;
 
 // simulation observables
 typedef struct {
     int naccept;
-    double *dh;
-    double *avg_x;
-    double *avg_xx;
-    double *g;
-    double *g2;
-    double *g_err;
+    cmplx *dh;
+    cmplx *avg_x;
+    cmplx *avg_xx;
+    cmplx *g;
+    cmplx *g2;
+    cmplx *g_err;
     Hist x_hist;
 } Obs;
 
 // ----- functions -----
 
 // ----- run hmc -----
-void run_hmc(Params pm, double *x, Obs *o, Integrator fa);
-int reversibility(int n, double *x0, Integrator fa);
+void run_hmc(Params pm, Mat x, Obs *o, ModelType model);
+int reversibility(Mat x0, ModelType model);
 
 // ----- configure sim -----
 void set_omega2(double nval);

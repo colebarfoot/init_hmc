@@ -8,20 +8,20 @@
 // ----- analysis -----
 
 // returns average value of observable over lattice
-double latt_avg(int n, double *obs)
+double latt_avg(int n, cmplx *obs)
 {
     double obs_avg = 0.0;
     for (int i = 0; i < n; i++)
-        obs_avg += obs[i]/n;
+        obs_avg += creal(obs[i])/n;
 
     return obs_avg;
 }
 
 // bins values of an observable for some configuration
-void hist_count(int n, int nbins, double min, Hist *h, double *obs)
+void hist_count(int n, int nbins, double min, Hist *h, cmplx *obs)
 {
     for (int i = 0; i < n; i++) {
-        int b = (int)floor((obs[i]-min)/h->w);
+        int b = (int)floor((creal(obs[i])-min)/h->w);
         if (b >= 0 && b < nbins)
             h->hist[b] += 1.0;
         h->nhist++;
@@ -37,7 +37,7 @@ void hist_norm(int nbins, Hist *h)
 }
 
 // integrated autocorrelation time from Joseph
-double tau_int(int n, double *obs, int *mp)
+double tau_int(int n, cmplx *obs, int *mp)
 {
     double obs_avg = latt_avg(n, obs);
 
@@ -55,23 +55,23 @@ double tau_int(int n, double *obs, int *mp)
     return tau;
 }
 
-double covariance(int n, double *obs, int a, double obs_avg)
+double covariance(int n, cmplx *obs, int a, double obs_avg)
 {
     double sum = 0.0;
     for (int i = 0; i < (n-a); i++)
-        sum += (obs[i] - obs_avg)*(obs[i+a] - obs_avg);
+        sum += (creal(obs[i]) - obs_avg)*(creal(obs[i+a]) - obs_avg);
     return sum/(n-a);
 }
 
-Estimate analyse(int n, double *obs)
+Estimate analyse(int n, cmplx *obs)
 {
     Estimate est;
-    
+ 
     est.avg = latt_avg(n, obs);
 
     double avg2 = 0.0;
     for (int i = 0; i < n; i++) {
-        avg2 += obs[i]*obs[i];
+        avg2 += creal(obs[i])*creal(obs[i]);
     }
     avg2 /= n;
 
@@ -90,7 +90,7 @@ void print_obs(int ntraj, Obs *o)
     Estimate x_mean = analyse(ntraj, o->avg_x);
     Estimate xx_mean = analyse(ntraj, o->avg_xx);
     
-    double *edh = malloc(ntraj * (sizeof *edh));
+    cmplx *edh = malloc(ntraj * (sizeof *edh));
     for (int i = 0; i < ntraj; i++)
         edh[i] = exp(-o->dh[i]);
     Estimate edh_mean = analyse(ntraj, edh);
@@ -104,7 +104,7 @@ void print_obs(int ntraj, Obs *o)
     printf("acceptance rate: %f\n", (double)o->naccept/ntraj);
 }
 
-void write_data(const char *fout, int n, int ncols, double *cols[])
+void write_data(const char *fout, int n, int ncols, cmplx *cols[])
 {
     FILE *out = fopen(fout, "w");
     if (out == NULL) {
@@ -114,7 +114,7 @@ void write_data(const char *fout, int n, int ncols, double *cols[])
     
     for (int i = 0; i < n; i++) {
         for (int j = 0; j < ncols; j++)
-            fprintf(out, "%.6e ", cols[j][i]);
+            fprintf(out, "%.6e ", creal(cols[j][i]));
         fprintf(out, "\n");
     }
 

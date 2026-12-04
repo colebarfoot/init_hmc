@@ -1,0 +1,189 @@
+#include "models.h"
+#include "types.h"
+#include "fft.h"
+#include "matrix.h"
+#include "rng.h"
+#include "dynamics.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <math.h>
+
+// ----- periodic boundary conditions -----
+static inline int idxp(int i, int n) { return (i+1) % n; }
+static inline int idxm(int i, int n) { return (i-1+n) % n; }
+
+// ----- globals -----
+static double omega2;
+
+// ----- static functions -----
+static inline double D(int n, int k);
+static void calc_force(Mat force, Mat x);
+
+static void calc_force(Mat force, Mat x)
+{
+    int n = x.cols;
+    for (int i = 0; i < n; i++) {
+        force.data[i] = -1.0*(x.data[idxp(i, n)] 
+                - 2.0*x.data[i] 
+                + x.data[idxm(i, n)]) 
+            + omega2*x.data[i];
+    }
+}
+
+
+
+// ----- regular hmc -----
+
+
+void plain_qm_traj(Mat x, Mat p, MolDyn md)
+{
+    int n = x.cols;
+    int L = md.l;
+    double eps = md.eps;
+
+    Mat force = mat_alloc(1, n);
+
+    // step 1
+    for (int i = 0; i < n; i++)
+        *mat_at(x, 0, i) += *mat_at(p, 0, i)*0.5*eps;
+ 
+    // stepping through...
+    for (int step = 1; step < L; step++) {
+        calc_force(force, x);
+        for (int i = 0; i < n; i++)
+            p.data[i] += -1.0*eps*(force.data[i]);
+        for (int i = 0; i < n; i++)
+            x.data[i] += p.data[i]*eps;
+    }
+
+    // last step
+    calc_force(force, x);
+    for (int i = 0; i < n; i++)
+        p.data[i] += -1.0*eps*(force.data[i]);
+    for (int i = 0; i < n; i++)
+        x.data[i] += p.data[i]*0.5*eps;
+}
+
+// calculate hamiltonian over lattice with 
+//   H = (1/2) sum_{i} (p^2 + (x_{i+1} - x{i})^2 + w^2.x^2)
+//
+// note: idxp(i) enforces periodic boundary conditions
+double plain_qm_ham(Mat x, Mat p)
+{
+    int n = x.cols;
+    double h = 0.0;
+
+    for (int i = 0; i < n; i++) {
+        double dx = x.data[idxp(i, n)] - x.data[i];
+        h += 0.5*(p.data[i]*p.data[i] 
+                + dx*dx 
+                + omega2*x.data[i]*x.data[i]);
+    }
+    
+    return h;
+}
+
+void plain_qm_sample(Mat p)
+{
+    int n = p.cols;
+    double r1, r2;
+
+    // create random p's
+    for (int i = 0; i < n/2; i++) {
+        box_muller(&r1, &r2);
+        *mat_at(p, 0, i) = r1;
+        *mat_at(p, 0, i+(n/2)) = r2;
+    }
+}
+
+// ----- fourier acceleration -----
+
+static inline double D(int n, int k)
+{
+    double s = sin((M_PI*k)/n);
+    return 4.0*s*s + omega2;
+}
+
+
+void fa_qm_traj(Mat x, Mat p, MolDyn md)
+{
+    int n = x.cols;
+    int L = md.l;
+    double eps = md.eps;
+    
+    Mat force = mat_alloc(1, n);
+
+    // initial step
+    calc_force(force, x);
+    for (int i = 0; i < n; i++)
+        p.data[i] += -0.5*eps*force.data[i];
+
+    // stepping through..
+    for (int step = 1; step <= L; step++) {
+        fft1d(x, FFT_FORWARD);
+        fft1d(p, FFT_FORWARD);
+        for (int k = 0; k < n; k++)
+            x.data[k] += eps*p.data[k]/D(n, k);
+        fft1d(x, FFT_INV);
+        fft1d(p, FFT_INV);
+        calc_force(force, x);
+        double h = (step == L) ? 0.5 : 1.0;
+        for (int i = 0; i < n; i++)
+            p.data[i] += -h*eps*force.data[i];
+    }
+
+    mat_free(&force);
+}
+
+double fa_qm_ham(Mat x, Mat p)
+{
+    int n = x.cols;
+    double h = 0.0;
+    
+    fft1d(p, FFT_FORWARD);
+
+    for (int i = 0; i < n; i++) {
+        double dx = creal(x.data[idxp(i, n)] - x.data[i]);
+        h += 0.5*(creal(p.data[i]*conj(p.data[i]))/(n*D(n, i))
+                  + dx*dx + omega2*x.data[i]*x.data[i]);
+    }
+
+    fft1d(p, FFT_INV);
+    
+    return h;
+}
+
+void fa_qm_sample(Mat p)
+{
+    int n = p.cols;
+
+    double r1, r2;
+
+    Mat pi = mat_alloc(1, n);
+    Mat p_ft = mat_alloc(1, n);
+
+    for (int i = 0; i < n/2; i++) {
+        box_muller(&r1, &r2);
+        pi.data[i] = sqrt(n * D(n, i)) * r1;
+        pi.data[i+(n/2)] = sqrt(n * D(n, i+(n/2))) * r2;
+    }
+
+    p_ft.data[0] = pi.data[0];
+    p_ft.data[n/2] = pi.data[n/2];
+
+    for (int k = 1; k < n/2; k++) {
+        p_ft.data[k] = (pi.data[k] + I * pi.data[n-k])/sqrt(2);
+        p_ft.data[n-k] = conj(p_ft.data[k]);
+    }
+
+    fft1d(p_ft, FFT_INV);
+    mat_cpy(p, p_ft);
+}
+
+// ----- configure sim -----
+
+// set free parameter
+void set_omega2(double nval)
+{
+    omega2 = nval;
+}

@@ -46,15 +46,14 @@ int main(void)
     Obs o_fa = obs_alloc(pm);
 
     // initialise hmc at origin
-    double x0[N];
-    memset(x0, 0, sizeof x0);
+    Mat x0 = mat_alloc(1, N);
     
     // test integrators
-    reversibility(N, x0, PLAIN_HMC);
-    reversibility(N, x0, FA_HMC);
+    reversibility(x0, PLAIN_QM);
+    reversibility(x0, PLAIN_QM);
 
     // run hmc without fourier acceleration
-    run_hmc(pm, x0, &o, PLAIN_HMC);
+    run_hmc(pm, x0, &o, PLAIN_QM);
    
     // output observables data
     printf("observables: \n");
@@ -62,13 +61,13 @@ int main(void)
     // naive error of the mean (ignores autocorrelation)
     for (int i = 0; i <= N; i++)
         o.g_err[i] = sqrt((o.g2[i] - o.g[i]*o.g[i])/(NTRAJ-1));
-    double *hist_cols[1] = { o.x_hist.hist }; 
+    cmplx *hist_cols[1] = { o.x_hist.hist }; 
     write_data("data/qm_hmc_x.dat", NBINS, 1, hist_cols);
-    double *g_cols[2] = { o.g, o.g_err };
+    cmplx *g_cols[2] = { o.g, o.g_err };
     write_data("data/qm_hmc_g.dat", N+1, 2, g_cols);
     
     // run hmc with fourier acceleration
-    run_hmc(pm, x0, &o_fa, FA_HMC);
+    run_hmc(pm, x0, &o_fa, FA_QM);
     
     // output fourier accelerated observables data
     printf("fourier accelerated observables: \n");
@@ -76,9 +75,9 @@ int main(void)
     // naive error of the mean (ignores autocorrelation)
     for (int i = 0; i <= N; i++)
         o_fa.g_err[i] = sqrt((o_fa.g2[i] - o_fa.g[i]*o_fa.g[i])/(NTRAJ-1));
-    double *fa_hist_cols[1] = { o_fa.x_hist.hist }; 
+    cmplx *fa_hist_cols[1] = { o_fa.x_hist.hist }; 
     write_data("data/qm_fa_hmc_x.dat", NBINS, 1, fa_hist_cols);
-    double *fa_g_cols[2] = { o_fa.g, o_fa.g_err };
+    cmplx *fa_g_cols[2] = { o_fa.g, o_fa.g_err };
     write_data("data/qm_fa_hmc_g.dat", N+1, 2, fa_g_cols);
     
     // free allocated memory

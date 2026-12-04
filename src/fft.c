@@ -7,6 +7,7 @@
 
 #include "fft.h"
 #include "types.h"
+#include "matrix.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,6 +18,8 @@ static cmplx *phase;
 
 static int rev_bits(int b, int nbits);
 static void index_bit_reverse(cmplx *a, int n, int m);
+
+void fft_ct(cmplx *a, int n, FFTDir dir);
 
 void phase_init(int n) {
     phase = malloc(n * sizeof *phase);
@@ -93,6 +96,27 @@ void fft_ct(cmplx *a, int n, FFTDir dir)
     if (dir == FFT_INV) {
         for (int i = 0; i < n; i++)
             a[i] /= n;
+    }
+}
+
+void fft1d(Mat f, FFTDir dir)
+{
+    fft_ct(f.data, f.cols, dir);
+}
+
+void fft2d(Mat f, FFTDir dir)
+{
+    for (int i = 0; i < f.rows; i++)
+        fft_ct(&f.data[i*f.cols], f.cols, dir);
+
+    cmplx col[f.rows];
+    for (int j = 0; j < f.cols; j++) {
+        for (int k = 0; k < f.rows; k++) {
+            col[k] = *mat_at(f, k, j);
+        fft_ct(col, f.rows, dir);
+        for (int l = 0; l < f.rows; l++)
+            *mat_at(f, l, j) = col[l];
+        }
     }
 }
 

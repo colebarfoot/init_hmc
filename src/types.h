@@ -5,4 +5,11 @@
 
 typedef double complex cmplx;
 
+// molecular dynamics parameters
+typedef struct {
+    double eps;
+    int l;
+    double tau;
+} MolDyn;
+
 #endif

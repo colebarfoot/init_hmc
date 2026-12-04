@@ -1,66 +1,37 @@
 #include "dynamics.h"
 #include "types.h"
+#include "matrix.h"
 #include "fft.h"
+#include "matrix.h"
 #include "rng.h"
 #include "analysis.h"
+#include "models.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
 #include <string.h>
 
 // ----- typedefs -----
-
-// molecular dynamics parameters
-typedef struct {
-    double eps;
-    int l;
-    double tau;
-} MolDyn;
-
-typedef struct {
-    void (*traj)(int, double *, double *);
-    double (*ham)(int, double *, double *);
-} Method;
-
-// ----- periodic boundary conditions -----
-static inline int idxp(int i, int n) { return (i+1) % n; }
-static inline int idxm(int i, int n) { return (i-1+n) % n; }
-
-// ----- globals -----
-static double omega2;
 static MolDyn md;
 
-// ----- static functions -----
-
-static void molecular_dynamics(int n, double *x, double *h_i, double *h_f, Integrator fa);
-static Method integrator(Integrator fa);
-static inline double D(int n, int k);
-static void random_p(int n, double *p, Integrator fa);
-
-// ----- regular hmc -----
-static double calc_hamiltonian(int n, double *x, double *p);
-static void trajectory(int n, double *x, double *p);
-
-// ----- fourier acceleration -----
-static double fa_calc_hamiltonian(int n, double *x, double *p);
-static void fa_trajectory(int n, double *x, double *p);
+static void molecular_dynamics(Mat x, double *h_i, double *h_f, ModelType model);
 
 // ----- allocate memory -----
 static Hist hist_alloc(int nbins, double max, double min);
 static void hist_free(Hist *h);
 
-void run_hmc(Params pm, double *x0, Obs *o, Integrator fa)
+void run_hmc(Params pm, Mat x, Obs *o, ModelType model)
 {
-    double x[pm.n];
-    double xprev[pm.n];
-    
-    memcpy(x, x0, pm.n * (sizeof *x0));
+    int rows = x.rows;
+    int cols = x.cols;
+
+    Mat xprev = mat_alloc(rows, cols);
 
     for (int step = 0; step < pm.ntherm+pm.ntraj; step++){
-        memcpy(xprev, x, pm.n * (sizeof *x));
+        mat_cpy(xprev, x);
 
         double h_i, h_f;
-        molecular_dynamics(pm.n, x, &h_i, &h_f, fa);
+        molecular_dynamics(x, &h_i, &h_f, model);
 
         double dh = h_f - h_i;
         double r = rand_metropolis();
@@ -68,25 +39,25 @@ void run_hmc(Params pm, double *x0, Obs *o, Integrator fa)
             if (step >= pm.ntherm) 
                 o->naccept++;
         } else {
-            memcpy(x, xprev, pm.n * (sizeof *xprev));
+            mat_cpy(x, xprev);
         }
 
         if (step >= pm.ntherm) {
             o->dh[step-pm.ntherm] = dh;
-            o->avg_x[step-pm.ntherm] = latt_avg(pm.n, x);
-            double xx[pm.n];
+            o->avg_x[step-pm.ntherm] = latt_avg(pm.n, x.data);
+            cmplx xx[pm.n];
             for (int j = 0; j < pm.n; j++)
-                xx[j] = x[j]*x[j];
+                xx[j] = x.data[j]*x.data[j];
             o->avg_xx[step-pm.ntherm] = latt_avg(pm.n, xx);
             for (int t = 0; t <= pm.n; t++) {
                 double s = 0.0;
                 for (int i = 0; i < pm.n; i++)
-                    s += x[i] * x[(i+t)%pm.n];
+                    s += x.data[i] * x.data[(i+t)%pm.n];
                 double g = s/pm.n;
                 o->g[t] += g;
                 o->g2[t] += g*g;
             }
-            hist_count(pm.n, pm.nbins, pm.xmin, &(o->x_hist), x);
+            hist_count(pm.n, pm.nbins, pm.xmin, &(o->x_hist), x.data);
         }
     }
     for (int t = 0; t <= pm.n; t++) {
@@ -96,37 +67,73 @@ void run_hmc(Params pm, double *x0, Obs *o, Integrator fa)
     hist_norm(pm.nbins, &(o->x_hist));
 }
 
-int reversibility(int n, double *x0, Integrator fa)
+Method choose_model(ModelType model)
 {
+    Method m;
+
+    switch (model) {
+        case PLAIN_QM:
+            m.traj = plain_qm_traj;
+            m.ham = plain_qm_ham;
+            m.sample = plain_qm_sample;
+            break;
+        case FA_QM:
+            m.traj = fa_qm_traj;
+            m.ham = fa_qm_ham;
+            m.sample = fa_qm_sample;
+            break;
+        case PLAIN_SPIN:
+            m.traj = plain_spin_traj;
+            m.ham = plain_spin_ham;
+            m.sample = plain_spin_sample;
+            break;
+        case FA_SPIN:
+            m.traj = fa_spin_traj;
+            m.ham = fa_spin_ham;
+            m.sample = fa_spin_sample;
+            break;
+        default:
+            fprintf(stderr, "Unknown model type: %d\n", model);
+            break;
+    }
+    return m;
+}
+
+int reversibility(Mat x, ModelType model)
+{
+    int rows = x.rows;
+    int cols = x.cols;
+
     double tol = 1e-12;
 
-    double x[n], p[n];
-
-    memcpy(x, x0, n * (sizeof *x0));
+    Method m = choose_model(model);
     
-    Method m = integrator(fa);
+    Mat x0 = mat_alloc(rows, cols);
 
-    random_p(n, p, fa);
+    mat_cpy(x0, x);
 
-    double p0[n];
-    memcpy(p0, p, n * (sizeof *p));
+    Mat p = mat_alloc(rows, cols);
+    Mat p0 = mat_alloc(rows, cols);
 
-    m.traj(n, x, p);
+    m.sample(p);
+    mat_cpy(p0, p);
 
-    for (int i = 0; i < n; i++)
-        p[i] *= -1.0;
+    m.traj(x, p, md);
     
-    m.traj(n, x, p);
+    scalar_mat_mul(-1.0, p);
 
-    for (int i = 0; i < n; i++)
-        p[i] *= -1.0;
+    m.traj(x, p, md);
 
-    double dx_avg, dp_avg;
-    dx_avg = dp_avg = 0.0;
-    for (int i = 0; i < n; i++) {
-        dx_avg += fabs(x[i]-x0[i])/n;
-        dp_avg += fabs(p[i]-p0[i])/n;
-    }
+    scalar_mat_mul(-1.0, p);
+
+    Mat dx = mat_alloc(rows, cols);
+    Mat dp = mat_alloc(rows, cols);
+    
+    mat_abs_diff(dx, x, x0);
+    mat_abs_diff(dp, p, p0);
+
+    double dx_avg = mat_avg(dx);
+    double dp_avg = mat_avg(dp);
 
     printf("reversibility: "
            "<(x-x0)> = %.3e "
@@ -138,195 +145,36 @@ int reversibility(int n, double *x0, Integrator fa)
     else
         printf("reversibility test passed\n");
 
+    mat_free(&x0);
+    mat_free(&p);
+    mat_free(&p0);
+    mat_free(&dx);
+    mat_free(&dp);
+
     return 0;
 }
 
-static void molecular_dynamics(int n, double *x, double *h_i, double *h_f, Integrator fa)
+static void molecular_dynamics(Mat x, double *h_i, double *h_f, ModelType model)
 {
-    double p[n];
-    
-    Method m = integrator(fa);
+    int rows = x.rows;
+    int cols = x.cols;
 
-    random_p(n, p, fa);
+    Mat p = mat_alloc(rows, cols);
+    
+    Method m = choose_model(model);
+
+    m.sample(p);
 
     // calculate initial hamiltonian
-    *h_i = m.ham(n, x, p);
+    *h_i = m.ham(x, p);
 
-    // run leapfrog
-    m.traj(n, x, p);
+    // run integrator
+    m.traj(x, p, md);
 
     // calculate final hamiltonian
-    *h_f = m.ham(n, x, p);
-}
+    *h_f = m.ham(x, p);
 
-static Method integrator(Integrator fa)
-{
-    switch (fa) {
-        case FA_HMC:
-            return (Method){ fa_trajectory, fa_calc_hamiltonian };
-        case PLAIN_HMC:
-            return (Method){ trajectory, calc_hamiltonian };
-        default:
-            fprintf(stderr, "unknown integrator: %d\n", fa);
-            exit(1);
-    }
-}
-
-static void calc_force(int n, double *force, double *x)
-{
-    for (int i = 0; i < n; i++) {
-        force[i] = -1.0*(x[idxp(i, n)] - 2.0*x[i] + x[idxm(i, n)]) 
-            + omega2*x[i];
-    }
-}
-
-static void random_p(int n, double *p, Integrator fa)
-{
-    double r1, r2;
-
-    // create random p's
-    if (fa == PLAIN_HMC) {
-        for (int i = 0; i < n/2; i++) {
-            box_muller(&r1, &r2);
-            p[i] = r1;
-            p[i+(n/2)] = r2;
-        }
-    } else if (fa == FA_HMC) {
-        double pi[n];
-        cmplx p_ft[n];
-        memset(pi, 0, sizeof pi);
-        memset(p_ft, 0, sizeof p_ft);
-
-        for (int i = 0; i < n/2; i++) {
-            box_muller(&r1, &r2);
-            pi[i] = sqrt(n * D(n, i)) * r1;
-            pi[i+(n/2)] = sqrt(n * D(n, i+(n/2))) * r2;
-        }
-
-        p_ft[0] = pi[0];
-        p_ft[n/2] = pi[n/2];
-
-        for (int k = 1; k < n/2; k++) {
-            p_ft[k] = (pi[k] + I * pi[n-k])/sqrt(2);
-            p_ft[n-k] = conj(p_ft[k]);
-        }
-        
-        fft_ct(p_ft, n, FFT_INV);
-        ctor(p, p_ft, n);
-    } else {            
-        fprintf(stderr, "unknown integrator: %d\n", fa);
-    }
-}
-
-// ----- regular hmc -----
-
-// calculate hamiltonian over lattice with 
-//   H = (1/2) sum_{i} (p^2 + (x_{i+1} - x{i})^2 + w^2.x^2)
-//
-// note: idxp(i) enforces periodic boundary conditions
-static double calc_hamiltonian(int n, double *x, double *p)
-{
-    double h = 0.0;
-
-    for (int i = 0; i < n; i++) {
-        double dx = x[idxp(i, n)] - x[i];
-        h += 0.5*(p[i]*p[i] + dx*dx + omega2*x[i]*x[i]);
-    }
-    
-    return h;
-}
-
-static void trajectory(int n, double *x, double *p)
-{
-    int L = md.l;
-    double eps = md.eps;
-
-    double force[n];
-
-    // step 1
-    for (int i = 0; i < n; i++)
-        x[i] += p[i]*0.5*eps;
- 
-    // stepping through...
-    for (int step = 1; step < L; step++) {
-        calc_force(n, force, x);
-        for (int i = 0; i < n; i++)
-            p[i] += -1.0*eps*force[i];
-        for (int i = 0; i < n; i++)
-            x[i] += p[i]*eps;
-    }
-
-    // last step
-    calc_force(n, force, x);
-    for (int i = 0; i < n; i++)
-        p[i] += -1.0*eps*force[i];
-    for (int i = 0; i < n; i++)
-        x[i] += p[i]*0.5*eps;
-}
-
-// ----- fourier acceleration -----
-
-static inline double D(int n, int k)
-{
-    double s = sin((M_PI*k)/n);
-    return 4.0*s*s + omega2;
-}
-
-static double fa_calc_hamiltonian(int n, double *x, double *p)
-{
-    double h = 0.0;
-    
-    cmplx p_ft[n];
-    rtoc(p_ft, p, n);
-    fft_ct(p_ft, n, FFT_FORWARD);
-
-    for (int i = 0; i < n; i++) {
-        double dx = x[idxp(i, n)] - x[i];
-        h += 0.5*(creal(p_ft[i]*conj(p_ft[i]))/(n*D(n, i))
-                  + dx*dx + omega2*x[i]*x[i]);
-    }
-    
-    return h;
-}
-
-static void fa_trajectory(int n, double *x, double *p)
-{
-    int L = md.l;
-    double eps = md.eps;
-    
-    double force[n];
-
-    // initial step
-    calc_force(n, force, x);
-    for (int i = 0; i < n; i++)
-        p[i] += -0.5*eps*force[i];
-
-    // stepping through..
-    cmplx x_ft[n];
-    cmplx p_ft[n];
-    for (int step = 1; step <= L; step++) {
-        rtoc(x_ft, x, n);
-        rtoc(p_ft, p, n);
-        fft_ct(x_ft, n, FFT_FORWARD);
-        fft_ct(p_ft, n, FFT_FORWARD);
-        for (int k = 0; k < n; k++)
-            x_ft[k] += eps*p_ft[k]/D(n, k);
-        fft_ct(x_ft, n, FFT_INV);
-        ctor(x, x_ft, n);
-        
-        calc_force(n, force, x);
-        double h = (step == L) ? 0.5 : 1.0;
-        for (int i = 0; i < n; i++)
-            p[i] += -h*eps*force[i];
-    }
-}
-
-// ----- configure sim -----
-
-// set free parameter
-void set_omega2(double nval)
-{
-    omega2 = nval;
+    mat_free(&p);
 }
 
 // set molecular dynamics parameters
