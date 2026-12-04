@@ -3,6 +3,7 @@
 
 #include "types.h"
 #include "dynamics.h"
+#include "obs.h"
 
 // ----- typedef -----
 

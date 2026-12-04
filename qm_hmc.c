@@ -33,7 +33,7 @@ int main(void)
     seed_rng();
 
     // set simulation params
-    set_omega2(0.1);
+    QMParams qm_pm = { .omega2 = 1.0 };
     set_md(10, 0.2);
     Params pm = set_params(N, NTHERM, NTRAJ, NBINS, XMIN, XMAX);
 
@@ -49,11 +49,11 @@ int main(void)
     Mat x0 = mat_alloc(1, N);
     
     // test integrators
-    reversibility(x0, PLAIN_QM);
-    reversibility(x0, PLAIN_QM);
+    reversibility(x0, PLAIN_QM, &qm_pm);
+    reversibility(x0, FA_QM, &qm_pm);
 
     // run hmc without fourier acceleration
-    run_hmc(pm, x0, &o, PLAIN_QM);
+    run_hmc(pm, x0, &o, PLAIN_QM, &qm_pm);
    
     // output observables data
     printf("observables: \n");
@@ -67,7 +67,7 @@ int main(void)
     write_data("data/qm_hmc_g.dat", N+1, 2, g_cols);
     
     // run hmc with fourier acceleration
-    run_hmc(pm, x0, &o_fa, FA_QM);
+    run_hmc(pm, x0, &o_fa, FA_QM, &qm_pm);
     
     // output fourier accelerated observables data
     printf("fourier accelerated observables: \n");

@@ -1,6 +1,6 @@
 CC       = gcc-16
 WARN     = -Wall -Wextra -Wshadow -Wpedantic -Wformat=2 -Wstrict-prototypes \
-           -Wconversion -Wno-sign-conversion
+           -Wconversion -Wno-sign-conversion -Werror=return-type
 CPPFLAGS = -Isrc -MMD -MP
 CFLAGS   = -std=c99 -O2 $(WARN) -fcx-limited-range
 LDLIBS   = -lm

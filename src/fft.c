@@ -154,7 +154,6 @@ int test_ft(int n)
         fails++;
 
     // 3. round trip on a random configuration
-    srand48(time(NULL));
     for (int i = 0; i < n; i++) {
         r = drand48();
         x[i] = r;

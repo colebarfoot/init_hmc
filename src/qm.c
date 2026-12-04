@@ -4,6 +4,8 @@
 #include "matrix.h"
 #include "rng.h"
 #include "dynamics.h"
+#include "analysis.h"
+#include "obs.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
@@ -30,11 +32,9 @@ static void calc_force(Mat force, Mat x)
     }
 }
 
-
-
 // ----- regular hmc -----
-
-
+//
+//
 void plain_qm_traj(Mat x, Mat p, MolDyn md)
 {
     int n = x.cols;
@@ -62,6 +62,8 @@ void plain_qm_traj(Mat x, Mat p, MolDyn md)
         p.data[i] += -1.0*eps*(force.data[i]);
     for (int i = 0; i < n; i++)
         x.data[i] += p.data[i]*0.5*eps;
+
+    mat_free(&force);
 }
 
 // calculate hamiltonian over lattice with 
@@ -178,12 +180,34 @@ void fa_qm_sample(Mat p)
 
     fft1d(p_ft, FFT_INV);
     mat_cpy(p, p_ft);
+
+    mat_free(&pi);
+    mat_free(&p_ft);
+}
+
+void qm_measure(int step, Mat *x, Obs *o, Params pm)
+{
+    o->avg_x[step-pm.ntherm] = latt_avg(pm.n, x->data);
+    cmplx xx[pm.n];
+    for (int j = 0; j < pm.n; j++)
+        xx[j] = x->data[j]*x->data[j];
+    o->avg_xx[step-pm.ntherm] = latt_avg(pm.n, xx);
+    for (int t = 0; t <= pm.n; t++) {
+        double s = 0.0;
+        for (int i = 0; i < pm.n; i++)
+            s += x->data[i] * x->data[(i+t)%pm.n];
+        double g = s/pm.n;
+        o->g[t] += g;
+        o->g2[t] += g*g;
+    }
+    hist_count(pm.n, pm.nbins, pm.xmin, &(o->x_hist), x->data);
 }
 
 // ----- configure sim -----
 
 // set free parameter
-void set_omega2(double nval)
+void qm_set_params(const void *params)
 {
-    omega2 = nval;
+    const QMParams *qp = params;
+    omega2 = qp->omega2;
 }

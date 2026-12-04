@@ -6,6 +6,7 @@
 #include "rng.h"
 #include "analysis.h"
 #include "models.h"
+#include "obs.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
@@ -14,14 +15,18 @@
 // ----- typedefs -----
 static MolDyn md;
 
-static void molecular_dynamics(Mat x, double *h_i, double *h_f, ModelType model);
+static Model choose_model(ModelType model);
+static void molecular_dynamics(Mat x, double *h_i, double *h_f, Model *m);
 
 // ----- allocate memory -----
 static Hist hist_alloc(int nbins, double max, double min);
 static void hist_free(Hist *h);
 
-void run_hmc(Params pm, Mat x, Obs *o, ModelType model)
+void run_hmc(Params pm, Mat x, Obs *o, ModelType model, const void *params)
 {
+    Model m = choose_model(model);
+    m.model_params(params);
+
     int rows = x.rows;
     int cols = x.cols;
 
@@ -31,7 +36,7 @@ void run_hmc(Params pm, Mat x, Obs *o, ModelType model)
         mat_cpy(xprev, x);
 
         double h_i, h_f;
-        molecular_dynamics(x, &h_i, &h_f, model);
+        molecular_dynamics(x, &h_i, &h_f, &m);
 
         double dh = h_f - h_i;
         double r = rand_metropolis();
@@ -44,20 +49,7 @@ void run_hmc(Params pm, Mat x, Obs *o, ModelType model)
 
         if (step >= pm.ntherm) {
             o->dh[step-pm.ntherm] = dh;
-            o->avg_x[step-pm.ntherm] = latt_avg(pm.n, x.data);
-            cmplx xx[pm.n];
-            for (int j = 0; j < pm.n; j++)
-                xx[j] = x.data[j]*x.data[j];
-            o->avg_xx[step-pm.ntherm] = latt_avg(pm.n, xx);
-            for (int t = 0; t <= pm.n; t++) {
-                double s = 0.0;
-                for (int i = 0; i < pm.n; i++)
-                    s += x.data[i] * x.data[(i+t)%pm.n];
-                double g = s/pm.n;
-                o->g[t] += g;
-                o->g2[t] += g*g;
-            }
-            hist_count(pm.n, pm.nbins, pm.xmin, &(o->x_hist), x.data);
+            m.measure(step, &x, o, pm);
         }
     }
     for (int t = 0; t <= pm.n; t++) {
@@ -67,30 +59,36 @@ void run_hmc(Params pm, Mat x, Obs *o, ModelType model)
     hist_norm(pm.nbins, &(o->x_hist));
 }
 
-Method choose_model(ModelType model)
+Model choose_model(ModelType model)
 {
-    Method m;
+    Model m;
 
     switch (model) {
         case PLAIN_QM:
             m.traj = plain_qm_traj;
             m.ham = plain_qm_ham;
             m.sample = plain_qm_sample;
+            m.model_params = qm_set_params;
+            m.measure = qm_measure;
             break;
         case FA_QM:
             m.traj = fa_qm_traj;
             m.ham = fa_qm_ham;
             m.sample = fa_qm_sample;
+            m.model_params = qm_set_params;
+            m.measure = qm_measure;
             break;
         case PLAIN_SPIN:
             m.traj = plain_spin_traj;
             m.ham = plain_spin_ham;
             m.sample = plain_spin_sample;
+            m.model_params = spin_set_params;
             break;
         case FA_SPIN:
             m.traj = fa_spin_traj;
             m.ham = fa_spin_ham;
             m.sample = fa_spin_sample;
+            m.model_params = spin_set_params;
             break;
         default:
             fprintf(stderr, "Unknown model type: %d\n", model);
@@ -99,14 +97,15 @@ Method choose_model(ModelType model)
     return m;
 }
 
-int reversibility(Mat x, ModelType model)
+int reversibility(Mat x, ModelType model, const void *params)
 {
     int rows = x.rows;
     int cols = x.cols;
 
     double tol = 1e-12;
 
-    Method m = choose_model(model);
+    Model m = choose_model(model);
+    m.model_params(params);
     
     Mat x0 = mat_alloc(rows, cols);
 
@@ -154,25 +153,23 @@ int reversibility(Mat x, ModelType model)
     return 0;
 }
 
-static void molecular_dynamics(Mat x, double *h_i, double *h_f, ModelType model)
+static void molecular_dynamics(Mat x, double *h_i, double *h_f, Model *m)
 {
     int rows = x.rows;
     int cols = x.cols;
 
     Mat p = mat_alloc(rows, cols);
     
-    Method m = choose_model(model);
-
-    m.sample(p);
+    m->sample(p);
 
     // calculate initial hamiltonian
-    *h_i = m.ham(x, p);
+    *h_i = m->ham(x, p);
 
     // run integrator
-    m.traj(x, p, md);
+    m->traj(x, p, md);
 
     // calculate final hamiltonian
-    *h_f = m.ham(x, p);
+    *h_f = m->ham(x, p);
 
     mat_free(&p);
 }

@@ -2,6 +2,8 @@
 #include "matrix.h"
 #include "models.h"
 
+static double beta;
+
 void plain_spin_traj(Mat x, Mat p, MolDyn md)
 {
     
@@ -9,7 +11,7 @@ void plain_spin_traj(Mat x, Mat p, MolDyn md)
 
 double plain_spin_ham(Mat x, Mat p)
 {
-
+    return 0.0;
 }
 
 void plain_spin_sample(Mat p)
@@ -37,6 +39,7 @@ void fa_spin_traj(Mat x, Mat p, MolDyn md)
 
 double fa_spin_ham(Mat x, Mat p)
 {
+    return 0.0;
 }
 
 void fa_spin_sample(Mat p)
@@ -45,4 +48,10 @@ void fa_spin_sample(Mat p)
 
 void fa_spin_force(Mat force, Mat p)
 {
+}
+
+void spin_set_params(const void *params)
+{
+    const SpinParams *sp = params;
+    beta = sp->beta;
 }
